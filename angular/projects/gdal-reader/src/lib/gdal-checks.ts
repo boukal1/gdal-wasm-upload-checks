@@ -59,17 +59,55 @@ export interface GdalCheckResult {
 const MAX_FIELD_NAME_LENGTH = 52;
 
 /**
- * Checks 3 to 5 on the field names, answered by the schema alone.
+ * Field names reserved by the GeoPackage format, compared case-sensitively: FME prefixes them with "user_".
+ * Same list as the PythonCaller of the FME workspace, to report exactly the fields FME renames.
+ */
+export const GPKG_RESERVED_FIELD_NAMES: ReadonlySet<string> = new Set([
+  'id',
+  'Id',
+  'fid',
+  'rowid',
+  '_rowid_',
+  'oid',
+  'geometry',
+  'geom',
+  'table_name',
+  'column_name',
+  'data_type',
+  'identifier',
+  'description',
+  'srs_id',
+  'z',
+  'm',
+  'min_x',
+  'min_y',
+  'max_x',
+  'max_y',
+  'last_change',
+  'file_id',
+  'tile_data',
+  'tile_matrix',
+  'tile_matrix_set',
+  'fn_edge.id',
+]);
+
+/**
+ * Checks 3 to 5 and RN on the field names, answered by the schema alone.
  *
  * @param layer layer returned by GdalReaderService.open()
  * @returns one result per check, in the order of the check list
  */
 export function checkFieldNames(layer: GdalLayer): GdalCheckResult[] {
   const names = layer.fields.map((field) => field.name);
+  const reserved = names.filter((name) => GPKG_RESERVED_FIELD_NAMES.has(name));
   return [
     fieldNameResult('3', 'Feldname: 53 Zeichen oder mehr', names.filter((name) => name.length > MAX_FIELD_NAME_LENGTH)),
     fieldNameResult('4', 'Feldname: andere Zeichen als A-Z, a-z, 0-9, _', names.filter((name) => /[^A-Za-z0-9_]/.test(name))),
     fieldNameResult('5', 'Feldname: beginnt mit _ oder einer Ziffer', names.filter((name) => /^[_0-9]/.test(name))),
+    {
+      ...fieldNameResult('RN', 'Feldname: in GeoPackage reserviert', reserved, 'warning'),
+      detail: reserved.length > 0 ? `Wird mit Präfix user_ umbenannt: ${reserved.join(', ')}` : '',
+    },
   ];
 }
 
@@ -230,13 +268,13 @@ function boxResult(id: string, label: string, inside: number | undefined, withGe
 }
 
 /**
- * Builds the result of a field name check from the offending names.
+ * Builds the result of a field name check from the offending names: ok if none, the given status otherwise.
  */
-function fieldNameResult(id: string, label: string, offending: string[]): GdalCheckResult {
+function fieldNameResult(id: string, label: string, offending: string[], failStatus: GdalCheckStatus = 'error'): GdalCheckResult {
   return {
     id,
     label,
-    status: offending.length > 0 ? 'error' : 'ok',
+    status: offending.length > 0 ? failStatus : 'ok',
     count: offending.length,
     exampleFid: null,
     detail: offending.join(', '),

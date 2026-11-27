@@ -51,10 +51,11 @@ mkdirSync(outputDir, { recursive: true });
 const errorRows = errorCases.map(([label, wkt], index) => {
     const fid = index + 1;
     const id = fid === 16 ? uuid(1) : fid === 17 ? '' : uuid(fid);
-    return [wkt, id, label, 'x', fid, 'y', 'z'];
+    return [wkt, id, label, 'x', fid, 'y', 'z', fid];
 });
-writeFileSync(join(outputDir, 'fehler.csv'), csv([['WKT', 'uuid', 'name', '_intern', '1_feld', 'strassen-name', longName], ...errorRows]));
-writeFileSync(join(outputDir, 'fehler.csvt'), '"WKT","String","String","String","Integer","String","String"');
+// Field names: _intern, 1_feld (check 5), strassen-name (4), longName (3), description (RN, reserved in GeoPackage)
+writeFileSync(join(outputDir, 'fehler.csv'), csv([['WKT', 'uuid', 'name', '_intern', '1_feld', 'strassen-name', longName, 'description'], ...errorRows]));
+writeFileSync(join(outputDir, 'fehler.csvt'), '"WKT","String","String","String","Integer","String","String","Integer"');
 
 const okRows = Array.from({ length: 10 }, (_, i) => [line(2600000 + i * 200, 1201000, 550 + i, steady), uuid(i + 1), `Strasse ${i + 1}`, i + 1]);
 writeFileSync(join(outputDir, 'ok.csv'), csv([['WKT', 'uuid', 'name', 'typ'], ...okRows]));

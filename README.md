@@ -97,6 +97,7 @@ Network types: `Kanten` (lines), `Knoten` and `Punkte` (points), `Flaechen` (pol
 | 3 | Field name of 53 characters or more | error |
 | 4 | Field name with characters other than `A-Z a-z 0-9 _` | error |
 | 5 | Field name starting with `_` or a digit | error |
+| RN | Field name reserved by GeoPackage (`id`, `fid`, `geom`, `description`, ...), renamed with the prefix `user_` | warning |
 | 6 | NULL geometries | error if all, warning otherwise |
 | 7 | Geometry type does not match the network type | error |
 | 8 | No feature inside the Swiss bounding box | error if none, warning if some outside |
