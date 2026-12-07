@@ -46,6 +46,7 @@ struct FeatureFlags {
     bool nonFinite = false;
     bool loop = false;
     bool selfIntersects = false;
+    bool selfIntersects3D = false;
     bool repeatedVertex = false;
     bool measured = false;
     bool nanM = false;
@@ -68,7 +69,7 @@ struct Counters {
     long long inFilterBox = 0;
     long long withM = 0;
     Counter nullGeometries, corrupt, nonFinite, multiparts, curves, degenerate, singlePointLines, loops;
-    Counter selfIntersections, repeatedVertices;
+    Counter selfIntersections, selfIntersections3D, repeatedVertices;
     Counter mNotNumeric, mNotSteady, mEqual, zOutside, uuidEmpty, uuidDuplicates;
 };
 
@@ -240,9 +241,119 @@ void inspectCurveVertices(const OGRCurve& curve, bool isLine, FeatureFlags& flag
     }
 }
 
+// Vertices of a line in 3D, consecutive repeats in 2D removed: a zero-length segment would hide that two segments
+// are consecutive
+struct Polyline {
+    std::vector<double> x, y, z;
+
+    explicit Polyline(const OGRSimpleCurve& line) {
+        for (int i = 0; i < line.getNumPoints(); ++i) {
+            if (!x.empty() && line.getX(i) == x.back() && line.getY(i) == y.back()) {
+                continue;
+            }
+            x.push_back(line.getX(i));
+            y.push_back(line.getY(i));
+            z.push_back(line.getZ(i));
+        }
+    }
+
+    double zAt(size_t segment, double t) const {
+        return z[segment] + t * (z[segment + 1] - z[segment]);
+    }
+};
+
+// True if segments i and j (i < j) meet in 2D at a point where their Z differ by maxDz or less. The vertex shared
+// by consecutive segments, and the start = end point of a closed line, are not crossings.
+bool meetAtSameHeight(const Polyline& line, size_t i, size_t j, bool closed, double maxDz) {
+    const double rx = line.x[i + 1] - line.x[i];
+    const double ry = line.y[i + 1] - line.y[i];
+    const double sx = line.x[j + 1] - line.x[j];
+    const double sy = line.y[j + 1] - line.y[j];
+    // Relative to the start of segment i: projected coordinates are large, their differences stay precise
+    const double qx = line.x[j] - line.x[i];
+    const double qy = line.y[j] - line.y[i];
+    const double rLength = std::hypot(rx, ry);
+    const double denominator = rx * sy - ry * sx;
+    // Pairs (position along i, position along j) where the segments meet: one point, or the ends of an overlap
+    double meets[2][2];
+    int meetCount = 0;
+    if (std::fabs(denominator) > 1e-12 * rLength * std::hypot(sx, sy)) {
+        const double t = (qx * sy - qy * sx) / denominator;
+        const double u = (qx * ry - qy * rx) / denominator;
+        if (t < 0 || t > 1 || u < 0 || u > 1) {
+            return false;
+        }
+        meets[meetCount][0] = t;
+        meets[meetCount++][1] = u;
+    } else {
+        // Parallel: they meet only if collinear (start of j within a micrometre of the line through i), on the overlap
+        if (std::fabs(qx * ry - qy * rx) / rLength > 1e-6) {
+            return false;
+        }
+        const double t0 = (qx * rx + qy * ry) / (rLength * rLength);
+        const double t1 = t0 + (sx * rx + sy * ry) / (rLength * rLength);
+        const double low = std::max(0.0, std::min(t0, t1));
+        const double high = std::min(1.0, std::max(t0, t1));
+        if (low > high) {
+            return false;
+        }
+        for (const double t : {low, high}) {
+            meets[meetCount][0] = t;
+            meets[meetCount++][1] = (t - t0) / (t1 - t0);
+        }
+    }
+    const bool consecutive = j == i + 1;
+    const bool wrapsAround = closed && i == 0 && j == line.x.size() - 2;
+    for (int k = 0; k < meetCount; ++k) {
+        const double t = meets[k][0];
+        const double u = meets[k][1];
+        if ((consecutive && t >= 1 - 1e-12 && u <= 1e-12) || (wrapsAround && t <= 1e-12 && u >= 1 - 1e-12)) {
+            continue;
+        }
+        if (std::fabs(line.zAt(i, t) - line.zAt(j, u)) <= maxDz) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 3D self-intersection of a line already found crossing or touching itself in 2D: true if at least one of its 2D
+// crossings has a Z difference of maxDz or less. A crossing with a larger difference passes over itself (ramp, spiral).
+// Segment pairs are found by sweeping along X, so a long line does not cost a comparison of every pair.
+bool selfIntersectsAtSameHeight(const OGRSimpleCurve& curve, double maxDz) {
+    const Polyline line(curve);
+    if (line.x.size() < 3) {
+        return false;
+    }
+    const size_t segmentCount = line.x.size() - 1;
+    const bool closed = line.x.front() == line.x.back() && line.y.front() == line.y.back();
+    std::vector<size_t> order(segmentCount);
+    for (size_t i = 0; i < segmentCount; ++i) {
+        order[i] = i;
+    }
+    auto minX = [&line](size_t s) { return std::min(line.x[s], line.x[s + 1]); };
+    auto maxX = [&line](size_t s) { return std::max(line.x[s], line.x[s + 1]); };
+    std::sort(order.begin(), order.end(), [&minX](size_t a, size_t b) { return minX(a) < minX(b); });
+    for (size_t a = 0; a < segmentCount; ++a) {
+        const size_t first = order[a];
+        for (size_t b = a + 1; b < segmentCount && minX(order[b]) <= maxX(first); ++b) {
+            const size_t second = order[b];
+            if (std::max(line.y[first], line.y[first + 1]) < std::min(line.y[second], line.y[second + 1]) ||
+                std::max(line.y[second], line.y[second + 1]) < std::min(line.y[first], line.y[first + 1])) {
+                continue;
+            }
+            if (meetAtSameHeight(line, std::min(first, second), std::max(first, second), closed, maxDz)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 // One line part: single point, zero length, loop (start = end), its vertices, then self-intersections with GEOS
 // (geos null: not checked). A closed line touching itself only at its ends is simple: that case is the loop check.
-void inspectCurve(const OGRCurve& curve, GEOSContextHandle_t geos, FeatureFlags& flags) {
+// A line crossing itself in 2D is then checked in 3D: without Z it counts as a 3D self-intersection too.
+void inspectCurve(const OGRCurve& curve, GEOSContextHandle_t geos, double maxDz, FeatureFlags& flags) {
     const int pointCount = curve.getNumPoints();
     if (pointCount < 2) {
         flags.singlePoint = true;
@@ -266,10 +377,20 @@ void inspectCurve(const OGRCurve& curve, GEOSContextHandle_t geos, FeatureFlags&
     if (geos != nullptr && pointCount >= 3 && !flags.nonFinite) {
         GEOSGeom line = curve.exportToGEOS(geos);
         if (line != nullptr) {
-            if (GEOSisSimple_r(geos, line) == 0) {
-                flags.selfIntersects = true;
-            }
+            const bool simple = GEOSisSimple_r(geos, line) != 0;
             GEOSGeom_destroy_r(geos, line);
+            if (!simple) {
+                flags.selfIntersects = true;
+                if (!curve.Is3D()) {
+                    flags.selfIntersects3D = true;
+                } else if (wkbFlatten(curve.getGeometryType()) == wkbLineString) {
+                    flags.selfIntersects3D |= selfIntersectsAtSameHeight(*curve.toSimpleCurve(), maxDz);
+                } else {
+                    // Arcs: checked on their linear approximation, as GEOS did
+                    const std::unique_ptr<OGRLineString> linear(curve.CurveToLine());
+                    flags.selfIntersects3D |= linear && selfIntersectsAtSameHeight(*linear, maxDz);
+                }
+            }
         }
     }
 }
@@ -289,13 +410,13 @@ void inspectPoints(const OGRGeometry& geometry, FeatureFlags& flags) {
     }
 }
 
-void inspectLines(const OGRGeometry& geometry, GEOSContextHandle_t geos, FeatureFlags& flags) {
+void inspectLines(const OGRGeometry& geometry, GEOSContextHandle_t geos, double maxDz, FeatureFlags& flags) {
     const OGRwkbGeometryType type = wkbFlatten(geometry.getGeometryType());
     if (OGR_GT_IsCurve(type)) {
-        inspectCurve(*geometry.toCurve(), geos, flags);
+        inspectCurve(*geometry.toCurve(), geos, maxDz, flags);
     } else if (OGR_GT_IsSubClassOf(type, wkbGeometryCollection)) {
         for (const OGRGeometry* part : *geometry.toGeometryCollection()) {
-            inspectLines(*part, geos, flags);
+            inspectLines(*part, geos, maxDz, flags);
         }
     }
 }
@@ -322,7 +443,7 @@ void inspectSurfaces(const OGRGeometry& geometry, FeatureFlags& flags) {
 }
 
 void inspect(const OGRGeometry& geometry, GIntBig fid, double zLow, double zHigh, const OGREnvelope* swissBox,
-             const OGREnvelope* filterBox, GEOSContextHandle_t geos, Counters& counters) {
+             const OGREnvelope* filterBox, GEOSContextHandle_t geos, double maxDz, Counters& counters) {
     const OGRwkbGeometryType type = wkbFlatten(geometry.getGeometryType());
     const bool isPolygon = OGR_GT_IsSurface(type) || OGR_GT_IsSubClassOf(type, wkbMultiSurface);
     const bool isLine = OGR_GT_IsCurve(type) || OGR_GT_IsSubClassOf(type, wkbMultiCurve);
@@ -368,7 +489,7 @@ void inspect(const OGRGeometry& geometry, GIntBig fid, double zLow, double zHigh
 
     FeatureFlags flags;
     if (isLine || type == wkbGeometryCollection) {
-        inspectLines(geometry, geos, flags);
+        inspectLines(geometry, geos, maxDz, flags);
     }
     if (isPolygon || type == wkbGeometryCollection) {
         inspectSurfaces(geometry, flags);
@@ -390,6 +511,9 @@ void inspect(const OGRGeometry& geometry, GIntBig fid, double zLow, double zHigh
     }
     if (flags.selfIntersects) {
         counters.selfIntersections.add(fid);
+    }
+    if (flags.selfIntersects3D) {
+        counters.selfIntersections3D.add(fid);
     }
     // A degenerate line (all vertices equal) is reported as such, not as repeated vertices
     if (flags.repeatedVertex && !flags.degenerate) {
@@ -432,6 +556,8 @@ std::string GdalReader::check(const std::string& path, const std::string& layer,
     const double zHigh = options.GetDouble("zHigh", 3900);
     const std::string uuidField = options.GetString("uuidField", "");
     const bool checkSelfIntersections = options.GetBool("selfIntersections", true);
+    // Largest Z difference at a 2D crossing still reported as a 3D self-intersection; above it the line passes over itself
+    const double selfIntersectionMaxDz = options.GetDouble("selfIntersectionMaxDz", 0.3);
 
     CPLErrorReset();
     GDALDataset* dataset =
@@ -511,7 +637,8 @@ std::string GdalReader::check(const std::string& path, const std::string& layer,
             counters.nullGeometries.add(fid);
             continue;
         }
-        inspect(*geometry, fid, zLow, zHigh, hasSwissBox ? &swissBox : nullptr, hasFilterBox ? &filterBox : nullptr, geos, counters);
+        inspect(*geometry, fid, zLow, zHigh, hasSwissBox ? &swissBox : nullptr, hasFilterBox ? &filterBox : nullptr, geos,
+                selfIntersectionMaxDz, counters);
     }
     CPLPopErrorHandler();
     if (geos != nullptr) {
@@ -554,6 +681,8 @@ std::string GdalReader::check(const std::string& path, const std::string& layer,
     result.Add("loops", counters.loops.toJson());
     result.Add("selfIntersectionsChecked", checkSelfIntersections);
     result.Add("selfIntersections", counters.selfIntersections.toJson());
+    result.Add("selfIntersectionMaxDz", selfIntersectionMaxDz);
+    result.Add("selfIntersections3D", counters.selfIntersections3D.toJson());
     result.Add("repeatedVertices", counters.repeatedVertices.toJson());
     result.Add("mNotNumeric", counters.mNotNumeric.toJson());
     result.Add("mNotSteady", counters.mNotSteady.toJson());

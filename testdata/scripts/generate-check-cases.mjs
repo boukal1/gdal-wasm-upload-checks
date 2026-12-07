@@ -43,6 +43,9 @@ const errorCases = [
     ['7 Punkt statt Linie', 'POINT ZM (2603400 1200000 570 0)'],
     ['8 ausserhalb der Schweiz', line(2900000, 1200000, 570, steady)],
     ['GV korrupt (Blob nach dem Erzeugen ersetzt)', line(2603600, 1200000, 570, steady)],
+    // Two lines crossing themselves at (+30, +30): Z difference 0.2 m (same height) and 10 m (passes over itself)
+    ['SÜ3 Selbstüberschneidung gleiche Höhe', 'LINESTRING ZM (2603800 1200000 550 0,2603860 1200060 550 10,2603860 1200000 550.2 20,2603800 1200060 550.2 30)'],
+    ['SÜ nur 2D, Überführung', 'LINESTRING ZM (2604000 1200000 550 0,2604060 1200060 555 10,2604060 1200000 560 20,2604000 1200060 565 30)'],
 ];
 
 const csv = (rows) => rows.map((row) => row.map((value) => (/[",]/.test(String(value)) ? `"${String(value).replaceAll('"', '""')}"` : value)).join(',')).join('\n') + '\n';

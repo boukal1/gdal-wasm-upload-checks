@@ -1,5 +1,6 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import {
+  DEFAULT_SELF_INTERSECTION_MAX_DZ,
   DEFAULT_Z_RANGE,
   EXPECTED_GEOMETRY,
   FachnetzType,
@@ -108,6 +109,9 @@ export class AppComponent implements OnInit {
 
   /** Checks the self-intersections of the lines (GEOS); used by the check panel and the measurement series. */
   protected readonly checkSelfIntersections = signal(true);
+
+  /** Largest Z difference in metres at a 2D self-crossing still reported (3D self-intersection check). */
+  protected readonly selfIntersectionMaxDz = signal(DEFAULT_SELF_INTERSECTION_MAX_DZ);
 
   /** Results of the upload checks of the selected layer, in the order of the check list. */
   protected readonly checkResults = signal<GdalCheckResult[]>([]);
@@ -248,6 +252,13 @@ export class AppComponent implements OnInit {
    */
   protected onSelfIntersectionsToggle(event: Event): void {
     this.checkSelfIntersections.set((event.target as HTMLInputElement).checked);
+  }
+
+  /**
+   * @param event change event of the 3D tolerance input
+   */
+  protected onSelfIntersectionMaxDzChange(event: Event): void {
+    this.selfIntersectionMaxDz.set(Number((event.target as HTMLInputElement).value));
   }
 
   /**
@@ -411,6 +422,7 @@ export class AppComponent implements OnInit {
       filterBbox: this.filterBbox(),
       uuidField: this.uuidField(),
       checkSelfIntersections: this.checkSelfIntersections(),
+      selfIntersectionMaxDz: this.selfIntersectionMaxDz(),
     };
   }
 

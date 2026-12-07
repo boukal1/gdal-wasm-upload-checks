@@ -114,6 +114,7 @@ Network types: `Kanten` (lines), `Knoten` and `Punkte` (points), `Flaechen` (pol
 | KB | Arcs | error |
 | SL | Loop (start point = end point) | warning |
 | SÜ | Self-intersection in 2D (GEOS `isSimple`, can be switched off) | warning |
+| SÜ3 | Self-intersection in 3D: the SÜ lines whose crossing has a Z difference of 0.3 m or less (adjustable); a larger difference passes over itself. Lines without Z count as in 2D | warning |
 | DP | Two equal consecutive vertices | warning |
 
 ## Measurements

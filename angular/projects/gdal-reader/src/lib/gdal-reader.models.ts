@@ -116,6 +116,10 @@ export interface GdalLayerCheck {
   selfIntersectionsChecked: boolean;
   /** Lines crossing or touching themselves in 2D, a closed line touching itself only at its ends excluded. */
   selfIntersections: GdalCheckCounter;
+  /** Largest Z difference in metres reported as a 3D self-intersection, as used by the check. */
+  selfIntersectionMaxDz: number;
+  /** Lines crossing or touching themselves in 2D with a Z difference of selfIntersectionMaxDz or less, lines without Z included. */
+  selfIntersections3D: GdalCheckCounter;
   /** Lines with the same vertex twice in a row (2D), degenerate lines excluded. */
   repeatedVertices: GdalCheckCounter;
   /** Lines with NaN or infinite M values. */

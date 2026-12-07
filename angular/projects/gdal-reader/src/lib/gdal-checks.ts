@@ -18,6 +18,12 @@ export const SWISS_BBOX_LV95: [number, number, number, number] = [2485080, 10742
 export const DEFAULT_Z_RANGE: [number, number] = [180, 3900];
 
 /**
+ * Largest Z difference in metres at a 2D self-crossing still reported as a 3D self-intersection; with a larger
+ * difference the line passes over itself (ramp, spiral). Provisional value, to be optimised.
+ */
+export const DEFAULT_SELF_INTERSECTION_MAX_DZ = 0.3;
+
+/**
  * What the user chose in the GUI, needed by some checks.
  *
  * @author boukal1
@@ -34,6 +40,8 @@ export interface GdalCheckContext {
   uuidField: string | null;
   /** Checks the self-intersections of the lines (GEOS), the most expensive check; true if absent. */
   checkSelfIntersections?: boolean;
+  /** Largest Z difference in metres reported as a 3D self-intersection; DEFAULT_SELF_INTERSECTION_MAX_DZ if absent. */
+  selfIntersectionMaxDz?: number;
 }
 
 /** ok: passed; error: blocks the matching; warning: accepted, user informed; notChecked: not applicable here. */
@@ -229,6 +237,7 @@ export function evaluateGeometryChecks(layer: GdalLayer, check: GdalLayerCheck, 
   );
   if (!isLine) {
     results.push(result('SÜ', 'Selbstüberschneidungen (2D)', 'notChecked', null, null, 'Nur bei Linien geprüft.'));
+    results.push(result('SÜ3', 'Selbstüberschneidungen (3D)', 'notChecked', null, null, 'Nur bei Linien geprüft.'));
     results.push(result('DP', 'Doppelte Stützpunkte nacheinander', 'notChecked', null, null, 'Nur bei Linien geprüft.'));
   } else {
     results.push(
@@ -236,11 +245,36 @@ export function evaluateGeometryChecks(layer: GdalLayer, check: GdalLayerCheck, 
         ? counterResult('SÜ', 'Selbstüberschneidungen (2D)', check.selfIntersections, 'warning', 'Linien, die sich selbst kreuzen oder berühren: werden vom Matching ausgeschlossen.')
         : result('SÜ', 'Selbstüberschneidungen (2D)', 'notChecked', null, null, 'Ausgeschaltet: bleibt in FME.'),
     );
+    results.push(selfIntersection3DResult(check));
     results.push(
       counterResult('DP', 'Doppelte Stützpunkte nacheinander', check.repeatedVertices, 'warning', 'Linien mit zwei gleichen Stützpunkten nacheinander.'),
     );
   }
   return results;
+}
+
+/**
+ * 3D self-intersections: the 2D self-crossings whose Z difference is at most the tolerance. A crossing with a larger
+ * difference passes over itself (ramp, spiral) and is not reported; a line without Z is reported as in 2D.
+ *
+ * @param check counters returned by GdalReaderService.check()
+ * @returns the result of check SÜ3
+ */
+function selfIntersection3DResult(check: GdalLayerCheck): GdalCheckResult {
+  const label = 'Selbstüberschneidungen (3D)';
+  if (!check.selfIntersectionsChecked) {
+    return result('SÜ3', label, 'notChecked', null, null, 'Ausgeschaltet: bleibt in FME.');
+  }
+  if (check.withZ === 0) {
+    return result('SÜ3', label, 'notChecked', null, null, 'Keine Z-Werte (2D): siehe SÜ.');
+  }
+  const passingOver = check.selfIntersections.count - check.selfIntersections3D.count;
+  const detail =
+    `Linien, die sich mit einem Höhenunterschied von höchstens ${check.selfIntersectionMaxDz} m kreuzen oder berühren ` +
+    `(Linien ohne Z wie in 2D).` +
+    (passingOver === 1 ? ' 1 weitere Linie kreuzt sich nur mit grösserem Höhenunterschied (Überführung).' : '') +
+    (passingOver > 1 ? ` ${passingOver} weitere Linien kreuzen sich nur mit grösserem Höhenunterschied (Überführung).` : '');
+  return counterResult('SÜ3', label, check.selfIntersections3D, 'warning', detail);
 }
 
 /**

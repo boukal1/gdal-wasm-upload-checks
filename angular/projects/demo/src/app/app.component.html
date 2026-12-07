@@ -96,6 +96,11 @@
         <input type="checkbox" [checked]="checkSelfIntersections()" (change)="onSelfIntersectionsToggle($event)" />
         Selbstüberschneidungen prüfen (GEOS)
       </label>
+      <label>
+        3D: Fehler bis
+        <input class="z" type="number" min="0" step="0.1" [value]="selfIntersectionMaxDz()" (change)="onSelfIntersectionMaxDzChange($event)" />
+        m Höhenunterschied am Schnittpunkt
+      </label>
       <button type="button" [disabled]="busy()" (click)="onRunChecks()">Prüfungen ausführen</button>
     </div>
 

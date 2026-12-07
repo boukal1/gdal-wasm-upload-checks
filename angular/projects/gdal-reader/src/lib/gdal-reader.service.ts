@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 
-import { GdalCheckContext, SWISS_BBOX_LV95 } from './gdal-checks';
+import { DEFAULT_SELF_INTERSECTION_MAX_DZ, GdalCheckContext, SWISS_BBOX_LV95 } from './gdal-checks';
 import { GDAL_READER_CONFIG } from './gdal-reader.config';
 import { GdalDataset, GdalFeature, GdalLayer, GdalLayerCheck, GdalReaderError } from './gdal-reader.models';
 import { GDAL_LOADER_FILE, InitNative, NativeGdalModule, NativeGdalReader, OgrInfoLayer, OgrInfoReport } from './gdal-runtime.model';
@@ -133,6 +133,7 @@ export class GdalReaderService {
       ...(context.filterBbox ? { filterBbox: context.filterBbox } : {}),
       uuidField: context.uuidField ?? '',
       selfIntersections: context.checkSelfIntersections ?? true,
+      selfIntersectionMaxDz: context.selfIntersectionMaxDz ?? DEFAULT_SELF_INTERSECTION_MAX_DZ,
     };
     return this.parse<GdalLayerCheck>(await this.call(() => reader.check(dataset.path, layerName, JSON.stringify(options))));
   }
